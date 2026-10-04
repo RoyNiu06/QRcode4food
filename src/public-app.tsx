@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Dices,
   UsersRound,
-  Heart, List, LayoutGrid, ArrowDownUp, Trophy,
+  Heart, List, LayoutGrid, ArrowDownUp, Trophy, Globe2, GitFork,
 } from "lucide-react";
 import type { Catalog, Restaurant } from "../shared/types";
 import {
@@ -196,8 +196,10 @@ export function PublicApp() {
             </div>
           </div>
           <div className="home-actions">
+            <button type="button" className="ranking-entry" onClick={() => setRankingsOpen(true)}><Trophy size={16}/>{t("排行榜")}</button>
             <button type="button" className="contribute-entry" onClick={() => setContributeOpen(true)}><UsersRound size={16}/>{t("一起补充")}</button>
-            <button type="button" className="ranking-entry" onClick={() => setRankingsOpen(true)}><Trophy size={16}/>{t("跳转排行")}</button>
+            <a className="home-external-link royilab-link" href="https://royilab.com/" target="_blank" rel="noopener noreferrer" aria-label={t("访问 RoyiLab 官网")} title={t("访问 RoyiLab 官网")}><Globe2 size={16}/><span>RoyiLab</span></a>
+            <a className="home-external-link github-link" href="https://github.com/RoyNiu06/QRcode4food" target="_blank" rel="noopener noreferrer" aria-label={t("查看项目 GitHub")} title={t("查看项目 GitHub")}><GitFork size={16}/><span>GitHub</span></a>
           </div>
           <div className="filter-row">
             <div className="filters" aria-label={t("餐厅分类")}>

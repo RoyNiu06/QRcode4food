@@ -69,7 +69,7 @@ export function RankingsDialog({restaurants,onClose}:{restaurants:Restaurant[];o
     if(item.previous_rank===null||item.rank===item.previous_rank)return <span className="rank-change same">—</span>;
     return item.rank<item.previous_rank?<span className="rank-change up"><TrendingUp size={15}/>{item.previous_rank-item.rank}</span>:<span className="rank-change down"><TrendingDown size={15}/>{item.rank-item.previous_rank}</span>;
   }
-  return <Modal wide title={t("跳转排行")} onClose={onClose}>
+  return <Modal wide title={t("排行榜")} onClose={onClose}>
     <p className="directory-dialog-hint">{t("统计本站点餐按钮的跳转次数，与上一相同时段的排名比较。今天按香港时间计算。")}</p>
     <div className="ranking-controls">
       <div className="segmented-control" role="group" aria-label={t("统计时段")}>

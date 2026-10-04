@@ -3166,9 +3166,13 @@ img {
 /* Compact directory controls and personal views. */
 .home-actions { display:flex; gap:8px; align-items:center; margin:16px 0 4px; overflow-x:auto; scrollbar-width:none; }
 .home-actions::-webkit-scrollbar { display:none; }
-.home-actions .raffle-entry,.home-actions .contribute-entry,.ranking-entry { min-height:38px; padding:7px 12px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap; flex-shrink:0; font-size:12px; font-weight:700; }
+.home-actions .contribute-entry,.home-actions .ranking-entry,.home-actions .home-external-link { min-height:38px; padding:7px 12px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap; flex-shrink:0; font-size:12px; font-weight:700; }
 .ranking-entry { border:1px solid #e1e2d8; color:#515d42; background:#f5f6ef; }
 .ranking-entry:hover { border-color:#9ba98a; background:#edf0e5; }
+.home-external-link { border:1px solid #e9d8cb; color:#a14d2c; background:#fff5ed; text-decoration:none; }
+.home-external-link:hover { border-color:#d9ac92; background:#ffebdd; }
+.home-external-link.github-link { border-color:#30372f; color:white; background:#30372f; }
+.home-external-link.github-link:hover { border-color:#4f5b4e; background:#4f5b4e; }
 .filter-row { position:sticky; top:0; z-index:20; margin:8px 0 16px; padding:7px 0; background:#f8f8f5ed; backdrop-filter:blur(16px); }
 .filter-row .filters { flex:1; min-width:0; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; }
 .filter-row .filters::-webkit-scrollbar { display:none; }
@@ -3242,7 +3246,7 @@ img {
   .intro-raffle svg { width:17px; height:17px; }
   .intro-copy h1 { font-size:28px; line-height:1.25; }
   .home-actions { margin-top:10px; }
-  .home-actions .raffle-entry,.home-actions .contribute-entry,.ranking-entry { min-height:35px; padding:6px 9px; font-size:11px; }
+  .home-actions .contribute-entry,.home-actions .ranking-entry,.home-actions .home-external-link { min-height:35px; padding:6px 9px; font-size:11px; }
   .filter-row { gap:5px; margin:5px 0 11px; padding:5px 0; }
   .filter-row .filter-chip { min-height:32px; padding:6px 10px; font-size:11px; }
   .view-tool span { display:none; }
@@ -3259,4 +3263,12 @@ img {
   .ranking-item { grid-template-columns:25px minmax(0,1fr) auto 37px; gap:5px; padding:9px; }
   .ranking-item strong { font-size:12px; }
   .ranking-count { font-size:13px; }.ranking-count small { display:none; }
+}
+@media(max-width:480px) {
+  .home-actions { gap:5px; overflow:visible; }
+  .home-actions .contribute-entry,.home-actions .ranking-entry,.home-actions .home-external-link { flex:1 1 0; min-width:0; padding:6px 5px; gap:0; }
+  .home-actions svg { display:none; }
+}
+@media(max-width:360px) {
+  .home-actions .contribute-entry,.home-actions .ranking-entry,.home-actions .home-external-link { font-size:10px; }
 }
