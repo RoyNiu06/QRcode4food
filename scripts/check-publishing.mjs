@@ -1,5 +1,6 @@
 // Local regression checks for optional fields and six-character passwords.
 import assert from "node:assert/strict";
+import { waitForCatalog } from "./wait-for-catalog.mjs";
 const base = "http://127.0.0.1:8787";
 let cookie = "";
 async function request(path, method = "GET", data, expected = 200) {
@@ -36,7 +37,11 @@ try {
     201,
   );
   created.push(item.id);
-  let record = (await request("/api/catalog")).restaurants.find(
+  let record = (await waitForCatalog(
+    () => request("/api/catalog"),
+    ({ restaurants }) => restaurants.some(restaurant => restaurant.id === item.id),
+    "Published restaurant did not reach the public catalog",
+  )).restaurants.find(
     (r) => r.id === item.id,
   );
   assert.equal(record.address, "");
@@ -47,7 +52,11 @@ try {
     status: "published",
     url,
   });
-  record = (await request("/api/catalog")).restaurants.find(
+  record = (await waitForCatalog(
+    () => request("/api/catalog"),
+    ({ restaurants }) => restaurants.some(restaurant => restaurant.id === item.id && restaurant.url === url),
+    "Updated link did not reach the public catalog",
+  )).restaurants.find(
     (r) => r.id === item.id,
   );
   assert.equal(record.url, url);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, Dices, RotateCw, Sparkles } from "lucide-react";
 import type { RaffleSettings, Restaurant } from "../shared/types";
 import { localizedRestaurant, useLocale } from "./locale";
+import { OrderLink } from "./order-link";
 import { categories, Modal } from "./ui";
 
 type Choice = { id: string; restaurant: Restaurant; windowName: string; url: string };
@@ -172,13 +173,13 @@ export function Raffle({
                   onChooseRestaurant(winner.restaurant);
                 }}>{t("选择点餐窗口")} <ArrowRight size={17} /></button>
               ) : winner.url ? (
-                <a
+                <OrderLink
                   className="primary-button"
                   href={winner.id.startsWith("primary:") || mode === "restaurant" ? `/go/restaurant/${winner.restaurant.id}` : `/go/window/${winner.id}`}
                   rel="noreferrer"
                 >
                   {t("去这家点餐")} <ArrowRight size={17} />
-                </a>
+                </OrderLink>
               ) : (
                 <span>{t("点餐入口待补充")}</span>
               )

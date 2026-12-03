@@ -8,6 +8,25 @@ import {
   validateWindow,
 } from "../shared/validation";
 import type { Contribution, Place, Restaurant, RestaurantWindow } from "../shared/types";
+import { BOUNCE_ENDPOINT, CLICK_ID_PARAM, isBounceElapsed, isClickId } from "../shared/click-metrics";
+import { inBackground, logBackgroundError } from "./background";
+import { pruneClickAttribution, recordBounce } from "./click-attribution";
+import {
+  cleanAbandonedContributions,
+  CONTRIBUTION_LIMIT,
+  CONTRIBUTION_WINDOW,
+  reserveContribution,
+  rollbackContribution,
+} from "./contribution-store";
+import {
+  getDailyStats,
+  hongKongDay,
+  hongKongDayStart,
+  pruneClickVisitors,
+  recordOutboundClick,
+  recordPublicRequest,
+} from "./daily-stats";
+import { publicCache } from "./public-cache";
 import {
   cookieToken,
   digest,
@@ -43,7 +62,7 @@ const json = (
     headers: { "Cache-Control": "no-store", ...extra },
   });
 
-async function readBody(request: Request, limit: number): Promise<Uint8Array> {
+async function readBody(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   if (Number(request.headers.get("Content-Length") || 0) > limit)
     throw new HttpError("文件或内容过大", 413);
   const reader = request.body?.getReader();
@@ -68,12 +87,12 @@ async function readBody(request: Request, limit: number): Promise<Uint8Array> {
   }
   return result;
 }
-async function body(request: Request): Promise<Record<string, unknown>> {
+async function body(request: Request, limit = 16384): Promise<Record<string, unknown>> {
   if (!request.headers.get("Content-Type")?.includes("application/json"))
     throw new HttpError("请使用 JSON 请求", 415);
   let data: unknown;
   try {
-    data = JSON.parse(new TextDecoder().decode(await readBody(request, 16384)));
+    data = JSON.parse(new TextDecoder().decode(await readBody(request, limit)));
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new InputError("请求内容格式不正确");
@@ -192,8 +211,7 @@ async function getCatalog(env: AppEnv, admin = false) {
   })) };
 }
 
-const CONTRIBUTION_LIMIT = 10;
-const CONTRIBUTION_WINDOW = 5 * 60 * 60;
+const CONTRIBUTION_LIMIT_MESSAGE = "本浏览器 5 小时内已提交 10 条，请稍后再试";
 async function contributor(request: Request, env: AppEnv) {
   const raw = request.headers.get("Cookie")?.split(";").map((part) => part.trim())
     .find((part) => part.startsWith("qr_contributor="))?.slice(15) || "";
@@ -218,38 +236,25 @@ async function quota(env: AppEnv, key: string) {
     resets_at: row && row.expires_at > now ? row.expires_at : 0,
   };
 }
-async function consumeQuota(env: AppEnv, key: string) {
-  const now = Math.floor(Date.now() / 1000);
-  const row = await env.DB.prepare(
-    `INSERT INTO contribution_quotas(browser_hash,attempts,started_at,expires_at) VALUES(?,1,?,?)
-    ON CONFLICT(browser_hash) DO UPDATE SET
-      attempts=CASE WHEN expires_at<=? THEN 1 ELSE attempts+1 END,
-      started_at=CASE WHEN expires_at<=? THEN ? ELSE started_at END,
-      expires_at=CASE WHEN expires_at<=? THEN ? ELSE expires_at END
-    WHERE expires_at<=? OR attempts<? RETURNING attempts,expires_at`,
-  ).bind(key, now, now + CONTRIBUTION_WINDOW, now, now, now,
-    now, now + CONTRIBUTION_WINDOW, now, CONTRIBUTION_LIMIT)
-    .first<{ attempts: number; expires_at: number }>();
-  if (!row) throw new HttpError("本浏览器 5 小时内已提交 10 条，请稍后再试", 429);
-  return row;
-}
-
 async function route(
   request: Request,
   env: AppEnv,
   ctx: ExecutionContext,
+  startedAtMs: number,
 ): Promise<Response> {
   const url = new URL(request.url),
     path = url.pathname,
     method = request.method;
+  const startedAt = Math.floor(startedAtMs / 1000);
   if (!["GET", "HEAD"].includes(method)) checkOrigin(request);
 
   if (path === "/api/health" && method === "GET") {
-    await env.DB.prepare("SELECT id FROM settings WHERE id=1").first();
+    if (!(await env.DB.prepare("SELECT id FROM settings WHERE id=1").first()))
+      return json({ ok: false }, 503);
     return json({ ok: true, version: "1.0.0" });
   }
   if (path === "/api/catalog" && method === "GET") {
-    return json(await getCatalog(env));
+    return publicCache(new URL(path, url), ctx, async () => json(await getCatalog(env)));
   }
   if (path.startsWith("/go/") && method === "GET") {
     const match = /^\/go\/(restaurant|window)\/([a-f0-9-]{36})$/.exec(path);
@@ -258,39 +263,54 @@ async function route(
       ? await env.DB.prepare("SELECT id AS restaurant_id, NULL AS window_id, url FROM restaurants WHERE id=? AND status='published' AND url<>''").bind(match[2]).first<{restaurant_id:string;window_id:string|null;url:string}>()
       : await env.DB.prepare("SELECT r.id AS restaurant_id,w.id AS window_id,w.url FROM windows w JOIN restaurants r ON r.id=w.restaurant_id WHERE w.id=? AND r.status='published' AND w.url<>''").bind(match[2]).first<{restaurant_id:string;window_id:string|null;url:string}>();
     if (!row) throw new HttpError("点餐入口不存在", 404);
-    await env.DB.prepare("INSERT INTO outbound_clicks(id,restaurant_id,window_id,clicked_at) VALUES(?,?,?,?)")
-      .bind(crypto.randomUUID(), row.restaurant_id, row.window_id, Math.floor(Date.now()/1000)).run();
-    return new Response(null, {status: 302, headers: {Location: row.url, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}});
+    const redirect = new Response(null, {status: 302, headers: {Location: row.url, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}});
+    const clickedAtMs = Date.now();
+    const clientId = url.searchParams.get(CLICK_ID_PARAM);
+    inBackground(ctx, "outbound_click_write_failed",
+      () => recordOutboundClick(env, request, row, clickedAtMs, isClickId(clientId) ? clientId : null));
+    return redirect;
+  }
+  if (path === BOUNCE_ENDPOINT && method === "POST") {
+    const input = await body(request, 256);
+    if (!isClickId(input.cid) || !isBounceElapsed(input.elapsed_ms))
+      throw new InputError("点餐返回事件格式或时长不正确");
+    await recordBounce(env.DB, input.cid, startedAtMs);
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
   }
   if (path === "/api/rankings" && method === "GET") {
     const period = url.searchParams.get("period") || "today";
     const unit = url.searchParams.get("unit") || "restaurant";
     if (!["today","24h","week"].includes(period) || !["restaurant","window"].includes(unit))
       throw new InputError("排行参数不正确");
-    const now = Math.floor(Date.now()/1000);
-    const start = period === "today" ? Math.floor((now+28800)/86400)*86400-28800 : now-(period === "24h" ? 86400 : 604800);
-    const duration = period === "today" ? 86400 : now-start;
-    const previousStart = start-duration;
-    const previousEnd = period === "today" ? now-86400 : start;
-    const catalog = await getCatalog(env);
-    const rows = await env.DB.prepare(`SELECT restaurant_id,window_id,
-      SUM(CASE WHEN clicked_at>=? THEN 1 ELSE 0 END) AS current_count,
-      SUM(CASE WHEN clicked_at>=? AND clicked_at<? THEN 1 ELSE 0 END) AS previous_count
-      FROM outbound_clicks WHERE clicked_at>=? AND clicked_at<?
-      GROUP BY restaurant_id,window_id`).bind(start,previousStart,previousEnd,previousStart,now).all<{restaurant_id:string;window_id:string|null;current_count:number;previous_count:number}>();
-    const counts = new Map(rows.results.map(row => [`${row.restaurant_id}:${row.window_id || "primary"}`, row]));
-    const entries = unit === "restaurant"
-      ? catalog.restaurants.map(r => ({id:r.id,restaurant_id:r.id,window_id:null as string|null}))
-      : catalog.restaurants.flatMap(r => [
-          ...(r.url ? [{id:`primary:${r.id}`,restaurant_id:r.id,window_id:null as string|null}] : []),
-          ...r.windows.filter(w=>w.url).map(w=>({id:w.id,restaurant_id:r.id,window_id:w.id as string|null})),
-        ]);
-    const items = entries.map(entry => {
-      const relevant = unit === "restaurant" ? rows.results.filter(row=>row.restaurant_id===entry.restaurant_id) : [counts.get(`${entry.restaurant_id}:${entry.window_id || "primary"}`)];
-      return {...entry, count:relevant.reduce((sum,row)=>sum+(row?.current_count || 0),0), previous_count:relevant.reduce((sum,row)=>sum+(row?.previous_count || 0),0)};
+    const key = new URL(path, url);
+    key.searchParams.set("period", period);
+    key.searchParams.set("unit", unit);
+    if (period === "today") key.searchParams.set("day", hongKongDay(startedAt));
+    return publicCache(key, ctx, async () => {
+      const start = period === "today" ? hongKongDayStart(startedAt) : startedAt-(period === "24h" ? 86400 : 604800);
+      const duration = period === "today" ? 86400 : startedAt-start;
+      const previousStart = start-duration;
+      const previousEnd = period === "today" ? startedAt-86400 : start;
+      const catalog = await getCatalog(env);
+      const rows = await env.DB.prepare(`SELECT restaurant_id,window_id,
+        SUM(CASE WHEN clicked_at>=? THEN 1 ELSE 0 END) AS current_count,
+        SUM(CASE WHEN clicked_at>=? AND clicked_at<? THEN 1 ELSE 0 END) AS previous_count
+        FROM outbound_clicks WHERE clicked_at>=? AND clicked_at<?
+        GROUP BY restaurant_id,window_id`).bind(start,previousStart,previousEnd,previousStart,startedAt).all<{restaurant_id:string;window_id:string|null;current_count:number;previous_count:number}>();
+      const counts = new Map(rows.results.map(row => [`${row.restaurant_id}:${row.window_id || "primary"}`, row]));
+      const entries = unit === "restaurant"
+        ? catalog.restaurants.map(r => ({id:r.id,restaurant_id:r.id,window_id:null as string|null}))
+        : catalog.restaurants.flatMap(r => [
+            ...(r.url ? [{id:`primary:${r.id}`,restaurant_id:r.id,window_id:null as string|null}] : []),
+            ...r.windows.filter(w=>w.url).map(w=>({id:w.id,restaurant_id:r.id,window_id:w.id as string|null})),
+          ]);
+      const items = entries.map(entry => {
+        const relevant = unit === "restaurant" ? rows.results.filter(row=>row.restaurant_id===entry.restaurant_id) : [counts.get(`${entry.restaurant_id}:${entry.window_id || "primary"}`)];
+        return {...entry, count:relevant.reduce((sum,row)=>sum+(row?.current_count || 0),0), previous_count:relevant.reduce((sum,row)=>sum+(row?.previous_count || 0),0)};
+      });
+      const rank = (count:number, key:"count"|"previous_count") => 1+items.filter(item=>item[key]>count).length;
+      return json({period,unit,as_of:startedAt,items:items.map(item=>({...item,rank:item.count ? rank(item.count,"count") : 0,previous_rank:item.previous_count ? rank(item.previous_count,"previous_count") : null})).sort((a,b)=>b.count-a.count || a.id.localeCompare(b.id))});
     });
-    const rank = (count:number, key:"count"|"previous_count") => 1+items.filter(item=>item[key]>count).length;
-    return json({period,unit,as_of:now,items:items.map(item=>({...item,rank:item.count ? rank(item.count,"count") : 0,previous_rank:item.previous_count ? rank(item.previous_count,"previous_count") : null})).sort((a,b)=>b.count-a.count || a.id.localeCompare(b.id))});
   }
   if (path.startsWith("/media/") && (method === "GET" || method === "HEAD")) {
     const id = path.slice(7);
@@ -322,10 +342,13 @@ async function route(
   if (path === "/api/contributions" && method === "POST") {
     if (!request.headers.get("Content-Type")?.startsWith("multipart/form-data;"))
       throw new HttpError("请使用表单提交", 415);
+    const visitor = await contributor(request, env);
+    if ((await quota(env, visitor.key)).used >= CONTRIBUTION_LIMIT)
+      throw new HttpError(CONTRIBUTION_LIMIT_MESSAGE, 429);
     const bytes = await readBody(request, 20 * 1024 * 1024);
     let form: FormData;
     try {
-      form = await new Response(new Uint8Array(bytes), {
+      form = await new Response(bytes, {
         headers: { "Content-Type": request.headers.get("Content-Type")! },
       }).formData();
     } catch {
@@ -364,40 +387,46 @@ async function route(
       "SELECT id FROM restaurants WHERE id=? AND status='published'",
     ).bind(data.restaurant_id).first()))
       throw new InputError("所选餐厅不存在，请重新选择");
-    const visitor = await contributor(request, env);
-    if ((await quota(env, visitor.key)).used >= CONTRIBUTION_LIMIT)
-      throw new HttpError("本浏览器 5 小时内已提交 10 条，请稍后再试", 429);
     const id = crypto.randomUUID();
     const images = [mainImage, ...windowImages].filter((item): item is NonNullable<typeof item> => item !== null);
-    const stored: string[] = [];
+    const staged = "FROM contribution_upload_staging WHERE id=? AND refunded=0";
     try {
+      const reserved = await reserveContribution(env.DB, visitor.key, id, images.map(image => image.id));
+      if (!reserved) return json({ error: CONTRIBUTION_LIMIT_MESSAGE }, 429);
       for (const image of images) {
         await env.IMAGES.put(image.id, image.bytes, { httpMetadata: { contentType: image.type } });
-        stored.push(image.id);
       }
-      await consumeQuota(env, visitor.key);
-      await env.DB.batch([
-        ...images.map(image => env.DB.prepare("INSERT INTO images(id,content_type) VALUES(?,?)").bind(image.id,image.type)),
+      const writes = await env.DB.batch([
+        ...images.map(image => env.DB.prepare(`INSERT INTO images(id,content_type) SELECT ?,? ${staged}`)
+          .bind(image.id, image.type, id)),
         env.DB.prepare(
           `INSERT INTO contributions(id,browser_hash,restaurant_id,restaurant_name,window_name,url,image_id,mode,include_main,
            name_zh_hant,name_en,address,address_zh_hant,address_en,category,description,description_zh_hant,description_en,
            opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? ${staged}`,
         ).bind(id, visitor.key, data.restaurant_id, data.restaurant_name,
           data.window_name, data.url, mainImage?.id || null, data.mode, data.include_main ? 1 : 0,
           data.name_zh_hant, data.name_en, data.address, data.address_zh_hant, data.address_en,
           data.category, data.description, data.description_zh_hant, data.description_en,
-          data.opens_app,data.wechat_mini_program,data.other_note,data.other_note_zh_hant,data.other_note_en),
+          data.opens_app,data.wechat_mini_program,data.other_note,data.other_note_zh_hant,data.other_note_en,id),
         ...windowData.map((window,index) => env.DB.prepare(
-          "INSERT INTO contribution_windows(id,contribution_id,name,url,image_id,sort_order) VALUES(?,?,?,?,?,?)",
-        ).bind(crypto.randomUUID(),id,window.name,window.url,windowImages[index]?.id || null,index)),
+          `INSERT INTO contribution_windows(id,contribution_id,name,url,image_id,sort_order) SELECT ?,?,?,?,?,? ${staged}`,
+        ).bind(crypto.randomUUID(),id,window.name,window.url,windowImages[index]?.id || null,index,id)),
+        env.DB.prepare("DELETE FROM contribution_upload_staging WHERE id=? AND refunded=0").bind(id),
       ]);
+      if (!writes.at(-1)?.meta.changes) throw new Error("Submission reservation is missing");
+      return json({
+        id, status: "pending",
+        quota: { used: reserved.attempts, limit: CONTRIBUTION_LIMIT, resets_at: reserved.expires_at },
+      }, 201, visitor.cookie ? { "Set-Cookie": visitor.cookie } : {});
     } catch (error) {
-      await Promise.all(stored.map(imageId => env.IMAGES.delete(imageId)));
+      try {
+        await rollbackContribution(env, id);
+      } catch (cleanupError) {
+        logBackgroundError("contribution_rollback_failed", cleanupError);
+      }
       throw error;
     }
-    return json({ id, status: "pending", quota: await quota(env, visitor.key) }, 201,
-      visitor.cookie ? { "Set-Cookie": visitor.cookie } : {});
   }
   if (path === "/api/admin/session" && method === "GET") {
     const admin = await session(request, env);
@@ -480,6 +509,9 @@ async function route(
   }
   if (path.startsWith("/api/admin/")) {
     await needAdmin(request, env);
+    if (path === "/api/admin/stats/daily" && method === "GET") {
+      return json(await getDailyStats(env.DB, url.searchParams, startedAt));
+    }
     if (path === "/api/admin/catalog" && method === "GET") {
       return json(await getCatalog(env, true));
     }
@@ -786,31 +818,32 @@ export default {
     env: AppEnv,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    const startedAtMs = Date.now();
+    const path = new URL(request.url).pathname;
+    let response: Response;
     try {
-      const response = await route(request, env, ctx);
+      response = await route(request, env, ctx, startedAtMs);
       response.headers.set("X-Content-Type-Options", "nosniff");
       response.headers.set("Referrer-Policy", "no-referrer");
       response.headers.set("X-Frame-Options", "DENY");
-      return response;
     } catch (error) {
-      if (error instanceof HttpError)
-        return json({ error: error.message }, error.status);
-      if (error instanceof InputError)
-        return json({ error: error.message }, 400);
-      const id = crypto.randomUUID();
-      console.error(
-        JSON.stringify({
+      if (error instanceof HttpError) {
+        response = json({ error: error.message }, error.status);
+      } else if (error instanceof InputError) {
+        response = json({ error: error.message }, 400);
+      } else {
+        const id = crypto.randomUUID();
+        console.error(JSON.stringify({
           event: "request_failed",
           id,
-          path: new URL(request.url).pathname,
+          path,
           type: error instanceof Error ? error.name : "unknown",
-        }),
-      );
-      return json(
-        { error: "暂时无法完成操作，请稍后重试", requestId: id },
-        500,
-      );
+        }));
+        response = json({ error: "暂时无法完成操作，请稍后重试", requestId: id }, 500);
+      }
     }
+    recordPublicRequest(env, ctx, path, request.method, response.status, Math.floor(startedAtMs / 1000));
+    return response;
   },
   async scheduled(_event: ScheduledController, env: AppEnv) {
     const now = Math.floor(Date.now() / 1000);
@@ -819,7 +852,10 @@ export default {
       env.DB.prepare("DELETE FROM rate_limits WHERE expires<?").bind(now),
       env.DB.prepare("DELETE FROM contribution_quotas WHERE expires_at<?").bind(now - 86400),
       env.DB.prepare("DELETE FROM outbound_clicks WHERE clicked_at<?").bind(now - 30*86400),
+      pruneClickVisitors(env.DB, now),
+      ...pruneClickAttribution(env.DB, now),
     ]);
+    await cleanAbandonedContributions(env, now);
     const stale = await env.DB.prepare(
       `SELECT id FROM images WHERE created_at < datetime('now','-1 day')
        AND id NOT IN (SELECT image_id FROM restaurants WHERE image_id IS NOT NULL)

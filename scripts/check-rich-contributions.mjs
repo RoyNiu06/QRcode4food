@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import QRCode from "qrcode";
+import { waitForCatalog } from "./wait-for-catalog.mjs";
 
 const base="http://127.0.0.1:8787";
 const qr=await QRCode.toBuffer("https://example.com/rich-counter",{width:400});
@@ -40,7 +41,10 @@ await call(`/api/admin/contributions/${created.id}`,{method:"PUT",admin:true,dat
   other_note_en:"Kiosk and app",windows:proposal.windows.map((window,index)=>({id:window.id,name:index===0?"审核窗口":window.name,
     url:window.url,included:index===0}))}});
 await call(`/api/admin/contributions/${created.id}/approve`,{method:"POST",admin:true});
-const publicRestaurant=(await call("/api/catalog")).restaurants.find(r=>r.name===name);
+const publicCatalog = () => call("/api/catalog");
+const publicRestaurant = (await waitForCatalog(publicCatalog,
+  ({ restaurants }) => restaurants.some(r => r.name === name),
+  "Approved restaurant did not reach the public catalog")).restaurants.find(r => r.name === name);
 assert.ok(publicRestaurant);
 assert.equal(publicRestaurant.url,"");
 assert.equal(publicRestaurant.image_id,null);
@@ -62,7 +66,9 @@ const update={mode:"update",include_main:false,restaurant_id:existing.id,restaur
 const updateForm=new FormData();updateForm.set("details",JSON.stringify(update));
 const updated=await call("/api/contributions",{method:"POST",body:updateForm,visitor:true,status:201});
 await call(`/api/admin/contributions/${updated.id}/approve`,{method:"POST",admin:true});
-const after=(await call("/api/catalog")).restaurants.find(r=>r.id===existing.id);
+const after = (await waitForCatalog(publicCatalog,
+  ({ restaurants }) => restaurants.some(r => r.id === existing.id && r.other_note_en === "Opens the app"),
+  "Approved update did not reach the public catalog")).restaurants.find(r => r.id === existing.id);
 assert.equal(after.url,existing.url,"metadata approval must preserve the current main link when not proposed");
 assert.equal(after.other_note_en,"Opens the app");
 assert.ok(after.windows.some(window=>window.name==="共创追加窗口"));

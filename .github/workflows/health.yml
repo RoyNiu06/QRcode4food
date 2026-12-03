@@ -1,0 +1,18 @@
+name: Check production health
+on:
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Worker and D1 readiness
+        shell: bash
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
+            --retry 2 --retry-max-time 35 https://qrcode.royilab.com/api/health |
+            jq -e '.ok == true'

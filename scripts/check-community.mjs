@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import QRCode from "qrcode";
+import { waitForCatalog } from "./wait-for-catalog.mjs";
 
 const base = "http://127.0.0.1:8787";
 const qr = await QRCode.toBuffer("https://example.com/community-order", { width: 440 });
@@ -24,6 +25,8 @@ assert.equal(login.authenticated, true);
 const catalog = await call("/api/catalog");
 const restaurant = catalog.restaurants[0];
 assert.ok(restaurant, "local database needs a published restaurant");
+const publicCatalog = () => call("/api/catalog");
+const publicWindows = data => data.restaurants.find(item => item.id === restaurant.id).windows;
 await call(`/api/admin/restaurants/${restaurant.id}/windows`, { method: "POST",
   data: { name: "不可写入" }, status: 401 });
 
@@ -33,12 +36,15 @@ assert.ok(upload.id);
 const created = await call(`/api/admin/restaurants/${restaurant.id}/windows`, {
   method: "POST", data: { name: "窗口验证", url: "https://example.com/counter", image_id: upload.id }, admin: true, status: 201,
 });
-assert.ok((await call("/api/catalog")).restaurants.find((r) => r.id === restaurant.id).windows.some((w) => w.id === created.id));
+await waitForCatalog(publicCatalog, data => publicWindows(data).some(w => w.id === created.id),
+  "New window did not reach the public catalog");
 await call(`/media/${upload.id}`);
 await call(`/api/admin/windows/${created.id}`, { method: "PUT", data: { name: "窗口已修改", url: "https://example.com/new-counter", image_id: upload.id }, admin: true });
-assert.equal((await call("/api/catalog")).restaurants.find((r) => r.id === restaurant.id).windows.find((w) => w.id === created.id).name, "窗口已修改");
+await waitForCatalog(publicCatalog, data => publicWindows(data).some(w => w.id === created.id && w.name === "窗口已修改"),
+  "Updated window did not reach the public catalog");
 await call(`/api/admin/windows/${created.id}`, { method: "DELETE", admin: true });
-assert.ok(!(await call("/api/catalog")).restaurants.find((r) => r.id === restaurant.id).windows.some((w) => w.id === created.id));
+await waitForCatalog(publicCatalog, data => !publicWindows(data).some(w => w.id === created.id),
+  "Deleted window stayed in the public catalog");
 
 const quota = await call("/api/contribute/quota", { visitor: true });
 assert.equal(quota.limit, 10);
@@ -66,8 +72,8 @@ await call(`/api/admin/contributions/${first.id}`, { method: "PUT", admin: true,
   data: { restaurant_id: restaurant.id, restaurant_name: restaurant.name,
     window_name: "审核后窗口", url: "https://example.com/approved" } });
 await call(`/api/admin/contributions/${first.id}/approve`, { method: "POST", admin: true });
-const publicAfter = await call("/api/catalog");
-assert.ok(publicAfter.restaurants.find((r) => r.id === restaurant.id).windows.some((w) => w.name === "审核后窗口"));
+await waitForCatalog(publicCatalog, data => publicWindows(data).some(w => w.name === "审核后窗口"),
+  "Approved window did not reach the public catalog");
 await call(`/media/${first.image_id}`);
 await call(`/api/admin/contributions/${submitted[1].id}/reject`, { method: "POST", admin: true });
 assert.equal((await call("/api/admin/contributions", { admin: true })).submissions.find((s) => s.id === submitted[1].id).status, "rejected");
@@ -75,7 +81,8 @@ await call(`/api/admin/contributions/${submitted[2].id}`, { method: "PUT", admin
   data: { restaurant_id: "", restaurant_name: "共创新餐厅验证", window_name: "",
     url: "https://example.com/new-restaurant" } });
 await call(`/api/admin/contributions/${submitted[2].id}/approve`, { method: "POST", admin: true });
-assert.ok((await call("/api/catalog")).restaurants.some((r) => r.name === "共创新餐厅验证"));
+await waitForCatalog(publicCatalog, ({ restaurants }) => restaurants.some(r => r.name === "共创新餐厅验证"),
+  "Approved restaurant did not reach the public catalog");
 visitorCookie = "";
 await call("/api/contribute/quota", { visitor: true });
 const concurrent = await Promise.all(Array.from({ length: 12 }, (_, i) => {

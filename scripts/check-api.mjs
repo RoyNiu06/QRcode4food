@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import QRCode from "qrcode";
+import { waitForCatalog } from "./wait-for-catalog.mjs";
 
 const base = "http://127.0.0.1:8787";
 let cookie = "";
@@ -131,7 +132,11 @@ await request("/api/admin/restaurants/" + item.id, "PUT", {
   verified: true,
 });
 cookie = "";
-const publicData = await request("/api/catalog");
+const publicData = await waitForCatalog(
+  () => request("/api/catalog"),
+  ({ restaurants }) => restaurants.some(restaurant => restaurant.id === item.id),
+  "Published restaurant did not reach the public catalog",
+);
 assert.equal(publicData.restaurants[0].url, data.url);
 assert.equal(publicData.restaurants.length, 1);
 await request("/media/" + image.id);
@@ -140,7 +145,11 @@ await request("/api/admin/restaurants/" + item.id, "PUT", {
   ...data,
   status: "disabled",
 });
-assert.equal((await request("/api/catalog")).restaurants.length, 0);
+await waitForCatalog(
+  () => request("/api/catalog"),
+  ({ restaurants }) => restaurants.length === 0,
+  "Disabled restaurant stayed in the public catalog",
+);
 await request("/api/admin/restaurants/" + item.id, "PUT", {
   ...data,
   status: "published",

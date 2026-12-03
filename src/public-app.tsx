@@ -21,6 +21,7 @@ import {
   useLocale,
 } from "./locale";
 import { Raffle } from "./raffle";
+import { OrderLink, watchOrderReturns } from "./order-link";
 import { Contribute } from "./contribute";
 import { SortDialog, RankingsDialog, storedIds, storeIds } from "./directory-extras";
 import {
@@ -51,6 +52,7 @@ function remember(key: string, value: string) {
 
 export function PublicApp() {
   const { locale, t } = useLocale();
+  useEffect(watchOrderReturns, []);
   const [data, setData] = useState<Catalog | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
@@ -285,7 +287,7 @@ export function PublicApp() {
                         {t("选择点餐窗口")} <ArrowRight size={18} />
                       </button>
                     ) : r.url ? (
-                      <a
+                      <OrderLink
                         className="order-button"
                         href={`/go/restaurant/${r.id}`}
                         rel="noreferrer"
@@ -294,7 +296,7 @@ export function PublicApp() {
                         }
                       >
                         {t("开始点餐")} <ExternalIcon />
-                      </a>
+                      </OrderLink>
                     ) : (
                       <span className="order-unavailable">
                         {t("点餐入口待补充")}
@@ -379,13 +381,13 @@ export function PublicApp() {
               <p className="modal-description">
                 {t("也可以直接点餐，无需再次扫码。")}
               </p>
-              <a
+              <OrderLink
                 className="primary-button full"
                 href={`/go/restaurant/${selected.id}`}
                 rel="noreferrer"
               >
                 {t("开始点餐")} <ExternalIcon />
-              </a>
+              </OrderLink>
               <button
                 className="secondary-button full"
                 onClick={() => void copy()}
@@ -424,9 +426,9 @@ function WindowMenu({ restaurant, onClose }: { restaurant: Restaurant; onClose: 
       {entries.map((entry, index) => <div className="window-choice" key={entry.id}>
         <span className="window-index">{String(index + 1).padStart(2, "0")}</span>
         <strong>{entry.name}</strong>
-        {entry.url ? <a className="primary-button" href={entry.id===restaurant.id?`/go/restaurant/${restaurant.id}`:`/go/window/${entry.id}`} rel="noreferrer">
+        {entry.url ? <OrderLink className="primary-button" href={entry.id===restaurant.id?`/go/restaurant/${restaurant.id}`:`/go/window/${entry.id}`} rel="noreferrer">
           {t("开始点餐")} <ExternalIcon />
-        </a> : <span className="order-unavailable">{t("点餐入口待补充")}</span>}
+        </OrderLink> : <span className="order-unavailable">{t("点餐入口待补充")}</span>}
         {entry.image_id && <button type="button" className="icon-button" aria-label={`${t("查看二维码")} ${entry.name}`} onClick={() => setImage(image === entry.image_id ? null : entry.image_id)}><QrCode size={19} /></button>}
       </div>)}
       {image && <div className="qr-preview"><img src={`/media/${image}`} alt={t("查看二维码")} /></div>}
