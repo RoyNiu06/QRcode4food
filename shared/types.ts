@@ -1,3 +1,5 @@
+import type { RestaurantArea } from "./restaurant-areas";
+
 export type RestaurantStatus = "draft" | "published" | "disabled";
 export type Place = { name: string; address: string; description: string };
 export type RestaurantWindow = {
@@ -18,6 +20,7 @@ export type Restaurant = {
   address: string;
   address_zh_hant: string;
   address_en: string;
+  area: RestaurantArea;
   category: string;
   description: string;
   description_zh_hant: string;
@@ -54,6 +57,7 @@ export type Contribution = {
   address: string;
   address_zh_hant: string;
   address_en: string;
+  area: RestaurantArea;
   category: string;
   description: string;
   description_zh_hant: string;

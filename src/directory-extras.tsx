@@ -70,7 +70,11 @@ export function RankingsDialog({restaurants,onClose}:{restaurants:Restaurant[];o
     return item.rank<item.previous_rank?<span className="rank-change up"><TrendingUp size={15}/>{item.previous_rank-item.rank}</span>:<span className="rank-change down"><TrendingDown size={15}/>{item.rank-item.previous_rank}</span>;
   }
   return <Modal wide title={t("排行榜")} onClose={onClose}>
-    <p className="directory-dialog-hint">{t("统计本站点餐按钮的跳转次数，与上一相同时段的排名比较。今天按香港时间计算。")}</p>
+    <p className="directory-dialog-hint">
+      {t("每发出一次点餐跳转就计 1 次，重复跳转和秒退也计入。")}
+      <br />
+      {t("按餐厅汇总主入口和窗口，按窗口分别计数。排名与上一等长时段比较，「今天」按香港时间。")}
+    </p>
     <div className="ranking-controls">
       <div className="segmented-control" role="group" aria-label={t("统计时段")}>
         {(["today","24h","week"] as const).map(value=><button key={value} className={period===value?"active":""} aria-pressed={period===value} onClick={()=>setPeriod(value)}>{t(value==="today"?"今天":value==="24h"?"近24小时":"近一周")}</button>)}
@@ -88,6 +92,6 @@ export function RankingsDialog({restaurants,onClose}:{restaurants:Restaurant[];o
         {change(item)}
       </div>):<p className="ranking-message">{t("还没有可点餐的入口")}</p>}
     </div>}
-    <p className="ranking-legend"><ArrowDownUp size={14}/>{t("绿色上升 · 红色下降 · 灰色持平 · 蓝色新增。点击才会计数。")}</p>
+    <p className="ranking-legend"><ArrowDownUp size={14}/>{t("绿色上升 · 红色下降 · 灰色持平 · 蓝色新增。")}</p>
   </Modal>;
 }

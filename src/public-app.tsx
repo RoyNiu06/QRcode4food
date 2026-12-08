@@ -14,6 +14,7 @@ import {
   Heart, List, LayoutGrid, ArrowDownUp, Trophy, Globe2, GitFork,
 } from "lucide-react";
 import type { Catalog, Restaurant } from "../shared/types";
+import { DEFAULT_RESTAURANT_AREA, isRestaurantArea, RESTAURANT_AREAS, type RestaurantArea } from "../shared/restaurant-areas";
 import {
   LanguageSwitch,
   localizedPlace,
@@ -64,6 +65,10 @@ export function PublicApp() {
     [onlyFavorites, setOnlyFavorites] = useState(false),
     [sortOpen, setSortOpen] = useState(false),
     [rankingsOpen, setRankingsOpen] = useState(false);
+  const [area, setArea] = useState<RestaurantArea | "all">(() => {
+    const stored = saved("qr-area");
+    return isRestaurantArea(stored) ? stored : "all";
+  });
   const [selected, setSelected] = useState<Restaurant | null>(null),
     [raffleOpen, setRaffleOpen] = useState(false),
     [contributeOpen, setContributeOpen] = useState(false),
@@ -90,7 +95,8 @@ export function PublicApp() {
   useEffect(() => {
     remember("qr-search", query);
     remember("qr-category", category);
-  }, [query, category]);
+    remember("qr-area", area);
+  }, [query, category, area]);
   useEffect(() => { storeIds("qr-favorites-v1",favorites); },[favorites]);
   useEffect(() => { storeIds("qr-order-v1",order); },[order]);
   useEffect(() => { try{localStorage.setItem("qr-view-v1",view);}catch{/* Storage may be unavailable. */} },[view]);
@@ -109,20 +115,25 @@ export function PublicApp() {
   useEffect(() => {
     if (data && !available.includes(category)) setCategory("全部");
   }, [available, category, data]);
+  const areaRestaurants = useMemo(
+    () => data?.restaurants.filter(restaurant => area === "all" ||
+      (restaurant.area ?? DEFAULT_RESTAURANT_AREA) === area) ?? [],
+    [data, area],
+  );
   const filtered = useMemo(
     () =>
-      (data?.restaurants.filter(
+      areaRestaurants.filter(
         (r) =>
           (!onlyFavorites || favorites.includes(r.id)) &&
           (category === "全部" || r.category === category) &&
           `${r.name} ${r.name_zh_hant} ${r.name_en} ${r.address} ${r.address_zh_hant} ${r.address_en} ${r.description} ${r.description_zh_hant} ${r.description_en} ${r.category} ${t(r.category)} ${r.windows.map((w) => w.name).join(" ")}`
             .toLowerCase()
             .includes(query.trim().toLowerCase()),
-      ) || []).sort((a,b) => {
+      ).sort((a,b) => {
         const aIndex=order.indexOf(a.id), bIndex=order.indexOf(b.id);
         return (aIndex<0 ? Number.MAX_SAFE_INTEGER : aIndex)-(bIndex<0 ? Number.MAX_SAFE_INTEGER : bIndex);
       }),
-    [data, query, category, locale, onlyFavorites, favorites, order],
+    [areaRestaurants, query, category, locale, onlyFavorites, favorites, order],
   );
   function toggleFavorite(id:string) {setFavorites(current=>current.includes(id)?current.filter(value=>value!==id):[...current,id]);}
   function openQr(restaurant: Restaurant) {
@@ -175,7 +186,7 @@ export function PublicApp() {
             <div className="section-heading">
               <h2>{t("附近好味")}</h2>
               <span className="count-label">
-                {data?.restaurants.length ?? "—"} {t(locale === "en" && data?.restaurants.length === 1 ? "家餐厅单数" : "家餐厅")}
+                {data ? areaRestaurants.length : "—"} {t(locale === "en" && areaRestaurants.length === 1 ? "家餐厅单数" : "家餐厅")}
               </span>
             </div>
             <div className="search-field">
@@ -204,6 +215,17 @@ export function PublicApp() {
             <a className="home-external-link github-link" href="https://github.com/RoyNiu06/QRcode4food" target="_blank" rel="noopener noreferrer" aria-label={t("查看项目 GitHub")} title={t("查看项目 GitHub")}><GitFork size={16}/><span>GitHub</span></a>
           </div>
           <div className="filter-row">
+            <label className="directory-area">
+              <MapPin size={14} aria-hidden="true" />
+              <select value={area} aria-label={t("按地点筛选")} onChange={event => {
+                const next = event.target.value;
+                setArea(isRestaurantArea(next) ? next : "all");
+              }}>
+                <option value="all">{t("全部地点")}</option>
+                {Object.entries(RESTAURANT_AREAS).map(([id, label]) =>
+                  <option key={id} value={id}>{t(label)}</option>)}
+              </select>
+            </label>
             <div className="filters" aria-label={t("餐厅分类")}>
               {available.map((item) => (
                 <button
@@ -250,7 +272,11 @@ export function PublicApp() {
             </div>
           ) : filtered.length ? (
             <div className={`restaurant-grid ${view === "list" ? "list-view" : ""}`}>
-              {filtered.map((r, i) => (
+              {filtered.map((r, i) => {
+                const address = localizedRestaurant(r, "address", locale) ||
+                  (r.area === "cuhk" ? t(RESTAURANT_AREAS.cuhk) : localizedPlace(data?.place.name || "", locale));
+                const description = localizedRestaurant(r, "description", locale);
+                return (
                 <article className={`restaurant-card ${r.opens_app || r.wechat_mini_program || r.other_note ? "has-order-notes" : ""}`} key={r.id}>
                   <div className="card-top">
                     <span
@@ -266,16 +292,10 @@ export function PublicApp() {
                   <button className={`favorite-button ${favorites.includes(r.id)?"is-favorite":""}`} onClick={()=>toggleFavorite(r.id)} aria-label={`${favorites.includes(r.id)?t("取消收藏"):t("收藏")}：${localizedRestaurant(r,"name",locale)}`} aria-pressed={favorites.includes(r.id)} title={favorites.includes(r.id)?t("取消收藏"):t("收藏")}><Heart size={19} fill={favorites.includes(r.id)?"currentColor":"none"}/></button>
                   <h3>{localizedRestaurant(r, "name", locale)}</h3>
                   <p className="restaurant-address">
-                    {(r.address || data?.place.name) && <MapPin size={14} />}
-                    <span>
-                      {localizedRestaurant(r, "address", locale) ||
-                        localizedPlace(data?.place.name || "", locale)}
-                    </span>
+                    {address && <MapPin size={14} />}
+                    <span>{address}</span>
                   </p>
-                  <p className="restaurant-description">
-                    {localizedRestaurant(r, "description", locale) ||
-                      t("把喜欢的味道，安排进今天。")}
-                  </p>
+                  {description && <p className="restaurant-description">{description}</p>}
                   {(r.opens_app || r.wechat_mini_program || r.other_note) && <div className="restaurant-order-notes" aria-label={t("点餐方式备注")}>
                     {Boolean(r.opens_app)&&<span>{t("点击跳转 App")}</span>}
                     {Boolean(r.wechat_mini_program)&&<span>{t("可用微信小程序")}</span>}
@@ -314,7 +334,8 @@ export function PublicApp() {
                     )}
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           ) : data?.restaurants.length ? (
             <div className="empty-state">
@@ -326,6 +347,8 @@ export function PublicApp() {
                 onClick={() => {
                   setQuery("");
                   setCategory("全部");
+                  setArea("all");
+                  setOnlyFavorites(false);
                 }}
               >
                 {t("查看全部餐厅")} <ArrowRight size={16} />
@@ -363,7 +386,7 @@ export function PublicApp() {
           onChooseRestaurant={setMenuRestaurant}
         />
       )}
-      {contributeOpen && <Contribute restaurants={data?.restaurants || []} onClose={() => setContributeOpen(false)} />}
+      {contributeOpen && <Contribute restaurants={data?.restaurants || []} defaultArea={area === "all" ? DEFAULT_RESTAURANT_AREA : area} onClose={() => setContributeOpen(false)} />}
       {menuRestaurant && <WindowMenu restaurant={menuRestaurant} onClose={() => setMenuRestaurant(null)} />}
       {selected && (
         <Modal

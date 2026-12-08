@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { Check, Clock3, Image as ImageIcon, RefreshCw, Save, X } from "lucide-react";
 import type { Contribution, QuotaActivity, Restaurant } from "../shared/types";
+import { DEFAULT_RESTAURANT_AREA } from "../shared/restaurant-areas";
 import { localizedRestaurant, useLocale } from "./locale";
 import { api, ErrorNotice } from "./ui";
 import { OrderNotesFields } from "./order-notes-fields";
+import { RestaurantAreaField } from "./restaurant-area-field";
 
 type ReviewData = { submissions: Contribution[]; quotas: QuotaActivity[]; limit: number; window_seconds: number };
 export function ContributionReview({ restaurants, onPublished }: {
@@ -65,6 +67,7 @@ function ReviewCard({ item, restaurants, onChanged }: {
     restaurant_name: item.restaurant_name, window_name: item.window_name, url: item.url,
     include_main:item.include_main, name_zh_hant:item.name_zh_hant,name_en:item.name_en,
     address:item.address,address_zh_hant:item.address_zh_hant,address_en:item.address_en,
+    area:item.area ?? DEFAULT_RESTAURANT_AREA,
     category:item.category,description:item.description,description_zh_hant:item.description_zh_hant,
     description_en:item.description_en,opens_app:item.opens_app,wechat_mini_program:item.wechat_mini_program,
     other_note:item.other_note,other_note_zh_hant:item.other_note_zh_hant,other_note_en:item.other_note_en });
@@ -73,6 +76,7 @@ function ReviewCard({ item, restaurants, onChanged }: {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(true);
   const legacy=item.mode==="legacy";
+  const target = restaurants.find(restaurant => restaurant.id === form.restaurant_id);
   const payload=()=>({...form,windows:windows.map(window=>({id:window.id,name:window.name,url:window.url,included:Boolean(window.included)}))});
   function change<K extends keyof typeof form>(key:K,value:(typeof form)[K]) {setForm(current=>({...current,[key]:value}));setSaved(false);}
   function changeWindow(id:string,patch:Partial<(typeof windows)[number]>) {setWindows(current=>current.map(window=>window.id===id?{...window,...patch}:window));setSaved(false);}
@@ -109,6 +113,8 @@ function ReviewCard({ item, restaurants, onChanged }: {
           </select>
         </label>
         <label className="field">{t("餐厅名称")}<input value={form.restaurant_name} maxLength={80} onChange={(e) => change("restaurant_name",e.target.value)} /></label>
+        <RestaurantAreaField value={target?.area ?? form.area} disabled={busy || Boolean(form.restaurant_id)}
+          onChange={area => change("area", area)} />
         {legacy&&form.restaurant_id&&<label className="field">{t("窗口名称")}<input value={form.window_name} maxLength={80} onChange={(e) => change("window_name",e.target.value)} /></label>}
         {!legacy&&<>
           <div className="field-columns"><label className="field">{t("繁体中文名称")}<input lang="zh-Hant" maxLength={80} value={form.name_zh_hant} onChange={e=>change("name_zh_hant",e.target.value)}/></label>

@@ -254,7 +254,7 @@ async function route(
     return json({ ok: true, version: "1.0.0" });
   }
   if (path === "/api/catalog" && method === "GET") {
-    return publicCache(new URL(path, url), ctx, async () => json(await getCatalog(env)));
+    return publicCache(new URL("/api/catalog?schema=2", url), ctx, async () => json(await getCatalog(env)));
   }
   if (path.startsWith("/go/") && method === "GET") {
     const match = /^\/go\/(restaurant|window)\/([a-f0-9-]{36})$/.exec(path);
@@ -362,7 +362,7 @@ async function route(
       if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new InputError("投稿内容格式不正确");
     } else {
       fields = { restaurant_id: form.get("restaurant_id"), restaurant_name: form.get("restaurant_name"),
-        window_name: form.get("window_name"), url: form.get("url") };
+        window_name: form.get("window_name"), url: form.get("url"), area: form.get("area") };
     }
     const data = validateContribution(fields);
     const windowData = data.mode === "legacy" ? [] : validateContributionWindows(fields.windows || []);
@@ -383,9 +383,10 @@ async function route(
     const windowImages: Awaited<ReturnType<typeof uploadedImage>>[] = [];
     for (let index = 0; index < windowData.length; index++)
       windowImages.push(await uploadedImage(`window_image_${index}`));
-    if (data.restaurant_id && !(await env.DB.prepare(
-      "SELECT id FROM restaurants WHERE id=? AND status='published'",
-    ).bind(data.restaurant_id).first()))
+    const target = data.restaurant_id ? await env.DB.prepare(
+      "SELECT area FROM restaurants WHERE id=? AND status='published'",
+    ).bind(data.restaurant_id).first<Pick<Restaurant, "area">>() : null;
+    if (data.restaurant_id && !target)
       throw new InputError("所选餐厅不存在，请重新选择");
     const id = crypto.randomUUID();
     const images = [mainImage, ...windowImages].filter((item): item is NonNullable<typeof item> => item !== null);
@@ -402,13 +403,13 @@ async function route(
         env.DB.prepare(
           `INSERT INTO contributions(id,browser_hash,restaurant_id,restaurant_name,window_name,url,image_id,mode,include_main,
            name_zh_hant,name_en,address,address_zh_hant,address_en,category,description,description_zh_hant,description_en,
-           opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en)
-           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? ${staged}`,
+           opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en,area)
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? ${staged}`,
         ).bind(id, visitor.key, data.restaurant_id, data.restaurant_name,
           data.window_name, data.url, mainImage?.id || null, data.mode, data.include_main ? 1 : 0,
           data.name_zh_hant, data.name_en, data.address, data.address_zh_hant, data.address_en,
           data.category, data.description, data.description_zh_hant, data.description_en,
-          data.opens_app,data.wechat_mini_program,data.other_note,data.other_note_zh_hant,data.other_note_en,id),
+          data.opens_app,data.wechat_mini_program,data.other_note,data.other_note_zh_hant,data.other_note_en,target?.area ?? data.area,id),
         ...windowData.map((window,index) => env.DB.prepare(
           `INSERT INTO contribution_windows(id,contribution_id,name,url,image_id,sort_order) SELECT ?,?,?,?,?,? ${staged}`,
         ).bind(crypto.randomUUID(),id,window.name,window.url,windowImages[index]?.id || null,index,id)),
@@ -572,9 +573,10 @@ async function route(
       if (!existing) throw new HttpError("投稿已处理或不存在", 409);
       const input = await body(request);
       const data = validateContribution({...input,mode:existing.mode,
-        include_main: existing.mode === "legacy" ? true : input.include_main});
-      if (data.restaurant_id && !(await env.DB.prepare("SELECT id FROM restaurants WHERE id=? AND status='published'")
-        .bind(data.restaurant_id).first()))
+        include_main: existing.mode === "legacy" ? true : input.include_main}, existing.area);
+      const target = data.restaurant_id ? await env.DB.prepare("SELECT area FROM restaurants WHERE id=? AND status='published'")
+        .bind(data.restaurant_id).first<Pick<Restaurant, "area">>() : null;
+      if (data.restaurant_id && !target)
         throw new InputError("所选餐厅未发布或不存在");
       const existingWindows = await env.DB.prepare("SELECT id FROM contribution_windows WHERE contribution_id=? ORDER BY sort_order")
         .bind(existing.id).all<{id:string}>();
@@ -585,11 +587,11 @@ async function route(
       const result = await env.DB.batch([
         env.DB.prepare(`UPDATE contributions SET restaurant_id=?,restaurant_name=?,window_name=?,url=?,include_main=?,
           name_zh_hant=?,name_en=?,address=?,address_zh_hant=?,address_en=?,category=?,description=?,description_zh_hant=?,description_en=?,
-          opens_app=?,wechat_mini_program=?,other_note=?,other_note_zh_hant=?,other_note_en=?
+          opens_app=?,wechat_mini_program=?,other_note=?,other_note_zh_hant=?,other_note_en=?,area=?
           WHERE id=? AND status='pending'`).bind(data.restaurant_id,data.restaurant_name,data.window_name,data.url,data.include_main ? 1 : 0,
             data.name_zh_hant,data.name_en,data.address,data.address_zh_hant,data.address_en,data.category,
             data.description,data.description_zh_hant,data.description_en,data.opens_app,data.wechat_mini_program,
-            data.other_note,data.other_note_zh_hant,data.other_note_en,existing.id),
+            data.other_note,data.other_note_zh_hant,data.other_note_en,target?.area ?? data.area,existing.id),
         ...windowData.map(window => env.DB.prepare(`UPDATE contribution_windows SET name=?,url=?,included=?
           WHERE id=? AND contribution_id=? AND EXISTS(SELECT 1 FROM contributions WHERE id=? AND status='pending')`)
           .bind(window.name,window.url,window.included ? 1 : 0,window.id,existing.id,existing.id)),
@@ -642,11 +644,11 @@ async function route(
         ).bind(publishedId, submission.id, publishedId)
         : env.DB.prepare(
           `INSERT INTO restaurants(id,name,name_zh_hant,name_en,address,address_zh_hant,address_en,category,
-            description,description_zh_hant,description_en,opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en,url,image_id,status)
+            description,description_zh_hant,description_en,opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en,url,image_id,status,area)
            SELECT ?,restaurant_name,name_zh_hant,name_en,address,address_zh_hant,address_en,category,
             description,description_zh_hant,description_en,opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en,
             CASE WHEN include_main=1 THEN url ELSE '' END,
-            CASE WHEN include_main=1 THEN image_id ELSE NULL END,'published'
+            CASE WHEN include_main=1 THEN image_id ELSE NULL END,'published',area
            FROM contributions WHERE id=? AND status='approved' AND published_id=?`,
         ).bind(publishedId, submission.id, publishedId);
       const statements = [mark,publish];
@@ -679,7 +681,7 @@ async function route(
       await env.DB.prepare(
         `INSERT INTO restaurants(id,name,name_zh_hant,name_en,address,address_zh_hant,address_en,category,
           description,description_zh_hant,description_en,opens_app,wechat_mini_program,other_note,other_note_zh_hant,other_note_en,
-          url,image_id,status,sort_order,verified_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          url,image_id,status,sort_order,verified_at,created_at,updated_at,area) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
         .bind(
           id,
@@ -705,6 +707,7 @@ async function route(
           null,
           now,
           now,
+          data.area,
         )
         .run();
       return json({ id }, 201);
@@ -765,7 +768,7 @@ async function route(
           .map((id) => removeUnusedImage(env, id))).then(() => {}));
         return json({ ok: true });
       }
-      const data = validateRestaurant(await body(request));
+      const data = validateRestaurant(await body(request), existing.area);
       if (
         data.image_id &&
         !(await env.DB.prepare("SELECT id FROM images WHERE id=?")
@@ -777,7 +780,7 @@ async function route(
       await env.DB.prepare(
         `UPDATE restaurants SET name=?,name_zh_hant=?,name_en=?,address=?,address_zh_hant=?,address_en=?,category=?,
           description=?,description_zh_hant=?,description_en=?,opens_app=?,wechat_mini_program=?,other_note=?,other_note_zh_hant=?,other_note_en=?,
-          url=?,image_id=?,status=?,sort_order=?,verified_at=?,updated_at=? WHERE id=?`,
+          url=?,image_id=?,status=?,sort_order=?,verified_at=?,updated_at=?,area=? WHERE id=?`,
       )
         .bind(
           data.name,
@@ -801,6 +804,7 @@ async function route(
           data.sort_order,
           data.url === existing.url ? existing.verified_at : null,
           now,
+          data.area,
           existing.id,
         )
         .run();

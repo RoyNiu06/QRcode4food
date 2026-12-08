@@ -13,8 +13,8 @@ const windowId = "20000000-0000-0000-0000-000000000000";
 const clickPath = `/go/restaurant/${restaurant}`;
 const statsPath = "/api/admin/stats/daily";
 const migrationsDir = new URL("../migrations/", import.meta.url);
-const migrations = readdirSync(migrationsDir).filter(file => file.endsWith(".sql")).sort()
-  .map(file => readFileSync(new URL(file, migrationsDir), "utf8"));
+const migrationFiles = readdirSync(migrationsDir).filter(file => file.endsWith(".sql")).sort();
+const migrations = migrationFiles.map(file => readFileSync(new URL(file, migrationsDir), "utf8"));
 
 function harness(t: TestContext) {
   const sqlite = new DatabaseSync(":memory:");
@@ -131,6 +131,64 @@ function bounceRequest(cid: string, elapsed_ms: number, requestOrigin = origin):
     body: JSON.stringify({ cid, elapsed_ms }),
   };
 }
+
+test("area migration classifies explicit CUHK listings and preserves their original addresses", () => {
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const areaMigration = migrationFiles.indexOf("0008_restaurant_areas.sql");
+    for (const sql of migrations.slice(0, areaMigration)) sqlite.exec(sql);
+    sqlite.exec(`INSERT INTO restaurants(id,name,address,url) VALUES
+      ('a','CUHK联合书院餐厅（开心轩）','香港中文大学',''),
+      ('b','另一个校内窗口','香港中文大學 · 餘下位置',''),
+      ('c','附近餐厅','商场二楼','');
+      INSERT INTO contributions(id,browser_hash,restaurant_id,restaurant_name)
+      VALUES ('d','browser','a','补充一个窗口');`);
+    sqlite.exec(migrations[areaMigration]);
+    const entries = sqlite.prepare("SELECT name, area, address FROM restaurants ORDER BY id").all();
+    assert.deepEqual(entries.map(row => [row.area, row.address]), [
+      ["cuhk", "香港中文大学"], ["cuhk", "香港中文大學 · 餘下位置"], ["cityu", "商场二楼"],
+    ]);
+    assert.equal(sqlite.prepare("SELECT area FROM contributions WHERE id='d'").get()?.area, "cuhk");
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("restaurant areas survive edits and reviewed submissions independently of addresses", async t => {
+  const app = harness(t);
+  const admin = await app.adminHeaders();
+  const jsonHeaders = { ...admin, Origin: origin, "Content-Type": "application/json" };
+  const payload = { name: "New campus fixture", address: "Teaching block 2/F", status: "published" };
+  const created = await app.call("/api/admin/restaurants", { method: "POST", headers: jsonHeaders,
+    body: JSON.stringify({ ...payload, area: "cuhk" }) });
+  assert.equal(created.status, 201);
+  const { id } = await created.json() as { id: string };
+  const route = `/api/admin/restaurants/${id}`;
+  assert.equal((await app.call(route, { method: "PUT", headers: jsonHeaders,
+    body: JSON.stringify(payload) })).status, 200);
+  assert.equal((await app.call(route, { method: "PUT", headers: jsonHeaders,
+    body: JSON.stringify({ ...payload, area: "unknown" }) })).status, 400);
+
+  const form = new FormData();
+  const details = { mode: "restaurant", include_main: false, restaurant_name: "Approved fixture", area: "cityu" };
+  form.set("details", JSON.stringify(details));
+  const submitted = await app.call("/api/contributions", { method: "POST", headers: { Origin: origin }, body: form });
+  assert.equal(submitted.status, 201);
+  const { id: submissionId } = await submitted.json() as { id: string };
+  const reviewRoute = `/api/admin/contributions/${submissionId}`;
+  assert.equal((await app.call(reviewRoute, { method: "PUT", headers: jsonHeaders,
+    body: JSON.stringify({ ...details, area: "cuhk" }) })).status, 200);
+  assert.equal((await app.call(`${reviewRoute}/approve`, {
+    method: "POST", headers: jsonHeaders,
+  })).status, 200);
+
+  const response = await app.call("/api/catalog");
+  const { restaurants } = await response.json() as { restaurants: { name: string; area: string; address: string }[] };
+  assert.deepEqual(restaurants.map(({ name, area, address }) => [name, area, address]).sort(), [
+    ["Approved fixture", "cuhk", ""], [payload.name, "cuhk", payload.address],
+  ]);
+  await app.flush();
+});
 
 test("catalog counts edge hits, normalizes keys, and expires after 60 seconds", async t => {
   const app = harness(t);

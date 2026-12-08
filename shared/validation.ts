@@ -1,3 +1,5 @@
+import { DEFAULT_RESTAURANT_AREA, isRestaurantArea, type RestaurantArea } from "./restaurant-areas";
+
 export class InputError extends Error {}
 export function textField(
   value: unknown,
@@ -41,7 +43,13 @@ export function validateUrl(input: unknown): string {
   // Return the original string: changing encoding, query order or fragments can break signed merchant links.
   return raw;
 }
-export function validateRestaurant(input: Record<string, unknown>) {
+function restaurantArea(value: unknown, defaultArea: RestaurantArea): RestaurantArea {
+  if (value == null) return defaultArea;
+  if (!isRestaurantArea(value)) throw new InputError("请选择有效的所属地点");
+  return value;
+}
+
+export function validateRestaurant(input: Record<string, unknown>, defaultArea = DEFAULT_RESTAURANT_AREA) {
   const status = input.status ?? "draft";
   if (!["draft", "published", "disabled"].includes(String(status)))
     throw new InputError("请选择有效的发布状态");
@@ -61,6 +69,7 @@ export function validateRestaurant(input: Record<string, unknown>) {
     address: textField(input.address, "地址", 160),
     address_zh_hant: textField(input.address_zh_hant, "繁体位置", 160),
     address_en: textField(input.address_en, "英文位置", 160),
+    area: restaurantArea(input.area, defaultArea),
     category: textField(input.category, "分类", 20) || "其他",
     description: textField(input.description, "简介", 160),
     description_zh_hant: textField(input.description_zh_hant, "繁体简介", 160),
@@ -97,7 +106,7 @@ export function validateWindow(input: Record<string, unknown>) {
     sort_order: sort,
   };
 }
-export function validateContribution(input: Record<string, unknown>) {
+export function validateContribution(input: Record<string, unknown>, defaultArea = DEFAULT_RESTAURANT_AREA) {
   const mode = input.mode == null ? "legacy" : textField(input.mode, "投稿类型", 20, true);
   if (!["legacy", "restaurant", "update"].includes(mode)) throw new InputError("投稿类型不正确");
   const restaurantId = input.restaurant_id == null || input.restaurant_id === ""
@@ -122,6 +131,7 @@ export function validateContribution(input: Record<string, unknown>) {
     address: textField(input.address, "地址", 160),
     address_zh_hant: textField(input.address_zh_hant, "繁体位置", 160),
     address_en: textField(input.address_en, "英文位置", 160),
+    area: restaurantArea(input.area, defaultArea),
     category: textField(input.category, "分类", 20) || "其他",
     description: textField(input.description, "简介", 160),
     description_zh_hant: textField(input.description_zh_hant, "繁体简介", 160),

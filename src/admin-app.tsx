@@ -31,6 +31,7 @@ import type {
   RaffleSettings,
 } from "../shared/types";
 import { validateUrl } from "../shared/validation";
+import { DEFAULT_RESTAURANT_AREA, RESTAURANT_AREAS } from "../shared/restaurant-areas";
 import {
   LanguageSwitch,
   localizedPlace,
@@ -41,6 +42,7 @@ import { api, Brand, CategoryIcon, categories, ErrorNotice, Modal } from "./ui";
 import { WindowManager } from "./window-manager";
 import { ContributionReview } from "./contribution-review";
 import { OrderNotesFields } from "./order-notes-fields";
+import { RestaurantAreaField } from "./restaurant-area-field";
 
 const emptyCatalog: Catalog = {
   place: { name: "", address: "", description: "" },
@@ -310,7 +312,7 @@ export default function AdminApp() {
                         <p>
                           {t(r.category)} <span>·</span>{" "}
                           {localizedRestaurant(r, "address", locale) ||
-                            localizedPlace(catalog.place.name, locale)}
+                            (r.area === "cuhk" ? t(RESTAURANT_AREAS.cuhk) : localizedPlace(catalog.place.name, locale))}
                         </p>
                         <button className="text-button window-quick-link" onClick={() => setManagingWindows(r)}>
                           {t("批量上传二维码")} · {r.windows.length} {t(locale === "en" && r.windows.length === 1 ? "个窗口单数" : "个窗口")}
@@ -373,7 +375,7 @@ export default function AdminApp() {
                     {t("地点设置")}
                     <span className="title-dot">.</span>
                   </h1>
-                  <p>{t("所有餐厅都会展示在这个地点的目录下。")}</p>
+                  <p>{t("这里设置首页页眉显示的地点。")}</p>
                 </div>
               </div>
               <PlaceForm
@@ -771,6 +773,7 @@ function RestaurantEditor({
     address: restaurant?.address || "",
     address_zh_hant: restaurant?.address_zh_hant || "",
     address_en: restaurant?.address_en || "",
+    area: restaurant?.area ?? DEFAULT_RESTAURANT_AREA,
     category: restaurant?.category || "中餐",
     description: restaurant?.description || "",
     description_zh_hant: restaurant?.description_zh_hant || "",
@@ -943,6 +946,7 @@ function RestaurantEditor({
             </label>
           </div>
         </details>
+        <RestaurantAreaField value={form.area} disabled={disabled} onChange={area => setForm(current => ({ ...current, area }))} />
         {!restaurant && <label className={`skip-main-choice ${skipMain ? "selected" : ""}`}>
           <input type="checkbox" checked={skipMain} disabled={disabled} onChange={(e) => {
             const checked = e.target.checked;

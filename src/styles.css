@@ -3177,6 +3177,10 @@ img {
 .filter-row .filters { flex:1; min-width:0; overflow-x:auto; flex-wrap:nowrap; scrollbar-width:none; }
 .filter-row .filters::-webkit-scrollbar { display:none; }
 .filter-row .filter-chip { flex-shrink:0; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; }
+.directory-area { display:inline-flex; align-items:center; gap:4px; flex:none; padding:0 7px; border:1px solid #e3e5dc; border-radius:8px; background:white; color:#4d6146; }
+.directory-area svg { flex:none; }
+.directory-area select { height:33px; max-width:145px; padding:0; border:0; background:transparent; color:inherit; font:inherit; font-size:12px; font-weight:600; }
+.restaurant-grid:not(.list-view) .card-actions { margin-top:auto; }
 .directory-view-tools { display:flex; align-items:center; gap:5px; flex-shrink:0; }
 .view-tool,.view-toggle button { display:inline-flex; align-items:center; justify-content:center; gap:5px; height:35px; padding:0 9px; background:white; color:#65705f; border:1px solid #e3e5dc; border-radius:8px; font-size:12px; font-weight:600; }
 .view-tool:hover,.view-toggle button:hover { color:var(--accent); }
@@ -3249,6 +3253,9 @@ img {
   .home-actions .contribute-entry,.home-actions .ranking-entry,.home-actions .home-external-link { min-height:35px; padding:6px 9px; font-size:11px; }
   .filter-row { gap:5px; margin:5px 0 11px; padding:5px 0; }
   .filter-row .filter-chip { min-height:32px; padding:6px 10px; font-size:11px; }
+  .directory-area { padding:0 4px; }
+  .directory-area svg { display:none; }
+  .directory-area select { font-size:11px; }
   .view-tool span { display:none; }
   .view-tool { width:33px; padding:0; }
   .list-view .restaurant-card { grid-template-columns:minmax(0,1fr); row-gap:2px; min-height:78px; padding:11px; }

@@ -1,22 +1,28 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, ImagePlus, LoaderCircle, Plus, Trash2, UploadCloud } from "lucide-react";
 import type { ContributionQuota, Restaurant } from "../shared/types";
+import { DEFAULT_RESTAURANT_AREA, type RestaurantArea } from "../shared/restaurant-areas";
 import { validateUrl } from "../shared/validation";
 import { localizedRestaurant, useLocale } from "./locale";
 import { api, categories, ErrorNotice, Modal } from "./ui";
 import { OrderNotesFields } from "./order-notes-fields";
+import { RestaurantAreaField } from "./restaurant-area-field";
 
 type DraftWindow = { key:string; name:string; url:string; blob:Blob|null; preview:string; note:string };
 const emptyInfo = { restaurant_name:"", name_zh_hant:"", name_en:"", address:"", address_zh_hant:"",
   address_en:"", category:"中餐", description:"", description_zh_hant:"", description_en:"",
   opens_app:0,wechat_mini_program:0,other_note:"",other_note_zh_hant:"",other_note_en:"" };
-type Info = typeof emptyInfo;
+type Info = typeof emptyInfo & { area: RestaurantArea };
 
-export function Contribute({ restaurants, onClose }: { restaurants: Restaurant[]; onClose: () => void }) {
+export function Contribute({ restaurants, defaultArea, onClose }: {
+  restaurants: Restaurant[];
+  defaultArea: RestaurantArea;
+  onClose: () => void;
+}) {
   const { locale, t } = useLocale();
   const [quota,setQuota]=useState<ContributionQuota|null>(null);
   const [restaurantId,setRestaurantId]=useState("");
-  const [info,setInfo]=useState<Info>(emptyInfo);
+  const [info,setInfo]=useState<Info>({ ...emptyInfo, area: defaultArea });
   const [includeMain,setIncludeMain]=useState(true);
   const [mainUrl,setMainUrl]=useState("");
   const [mainBlob,setMainBlob]=useState<Blob|null>(null);
@@ -41,11 +47,12 @@ export function Contribute({ restaurants, onClose }: { restaurants: Restaurant[]
     setInfo(restaurant ? {
       restaurant_name:restaurant.name,name_zh_hant:restaurant.name_zh_hant,name_en:restaurant.name_en,
       address:restaurant.address,address_zh_hant:restaurant.address_zh_hant,address_en:restaurant.address_en,
+      area:restaurant.area ?? DEFAULT_RESTAURANT_AREA,
       category:restaurant.category,description:restaurant.description,
       description_zh_hant:restaurant.description_zh_hant,description_en:restaurant.description_en,
       opens_app:restaurant.opens_app,wechat_mini_program:restaurant.wechat_mini_program,
       other_note:restaurant.other_note,other_note_zh_hant:restaurant.other_note_zh_hant,other_note_en:restaurant.other_note_en,
-    }:emptyInfo);
+    }:{ ...emptyInfo, area: defaultArea });
     setIncludeMain(!restaurant);
     setMainUrl("");setMainBlob(null);setMainNote("");
     if(mainPreview){URL.revokeObjectURL(mainPreview);objectUrls.current.delete(mainPreview);setMainPreview("");}
@@ -104,6 +111,7 @@ export function Contribute({ restaurants, onClose }: { restaurants: Restaurant[]
         <label className="field">{t("餐厅名称")} <span className="required-tag">{t("必填")}</span>
           <input required maxLength={80} value={info.restaurant_name} onChange={(e)=>update("restaurant_name",e.target.value)} placeholder={t("这家好味道叫什么？")}/>
         </label>
+        <RestaurantAreaField value={info.area} disabled={busy || Boolean(restaurantId)} onChange={area => update("area", area)} />
         <details className="contribute-details"><summary>{t("繁体中文与英文名称")}</summary><div className="contribute-detail-content field-columns">
           <label className="field">{t("繁体中文名称")}<input lang="zh-Hant" maxLength={80} value={info.name_zh_hant} onChange={(e)=>update("name_zh_hant",e.target.value)}/></label>
           <label className="field">{t("英文名称")}<input lang="en" maxLength={80} value={info.name_en} onChange={(e)=>update("name_en",e.target.value)}/></label>
