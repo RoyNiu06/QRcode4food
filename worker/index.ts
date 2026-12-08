@@ -10,7 +10,7 @@ import {
 import type { Contribution, Place, Restaurant, RestaurantWindow } from "../shared/types";
 import { BOUNCE_ENDPOINT, CLICK_ID_PARAM, isBounceElapsed, isClickId } from "../shared/click-metrics";
 import { inBackground, logBackgroundError } from "./background";
-import { pruneClickAttribution, recordBounce } from "./click-attribution";
+import { BOUNCE_REPORT_WINDOW_SECONDS, pruneClickAttribution, recordBounce } from "./click-attribution";
 import {
   cleanAbandonedContributions,
   CONTRIBUTION_LIMIT,
@@ -283,20 +283,24 @@ async function route(
     if (!["today","24h","week"].includes(period) || !["restaurant","window"].includes(unit))
       throw new InputError("排行参数不正确");
     const key = new URL(path, url);
+    key.searchParams.set("schema", "2");
     key.searchParams.set("period", period);
     key.searchParams.set("unit", unit);
     if (period === "today") key.searchParams.set("day", hongKongDay(startedAt));
     return publicCache(key, ctx, async () => {
-      const start = period === "today" ? hongKongDayStart(startedAt) : startedAt-(period === "24h" ? 86400 : 604800);
-      const duration = period === "today" ? 86400 : startedAt-start;
-      const previousStart = start-duration;
-      const previousEnd = period === "today" ? startedAt-86400 : start;
+      // Use only clicks that had time to report a bounce. Align both comparison periods.
+      const eligibleThrough = startedAt - BOUNCE_REPORT_WINDOW_SECONDS;
+      const duration = period === "week" ? 604800 : 86400;
+      const start = period === "today" ? hongKongDayStart(startedAt) : startedAt - duration;
+      const end = Math.max(start, eligibleThrough);
+      const previousStart = start - duration;
+      const previousEnd = end - duration;
       const catalog = await getCatalog(env);
       const rows = await env.DB.prepare(`SELECT restaurant_id,window_id,
         SUM(CASE WHEN clicked_at>=? THEN 1 ELSE 0 END) AS current_count,
         SUM(CASE WHEN clicked_at>=? AND clicked_at<? THEN 1 ELSE 0 END) AS previous_count
-        FROM outbound_clicks WHERE clicked_at>=? AND clicked_at<?
-        GROUP BY restaurant_id,window_id`).bind(start,previousStart,previousEnd,previousStart,startedAt).all<{restaurant_id:string;window_id:string|null;current_count:number;previous_count:number}>();
+        FROM outbound_clicks WHERE bounced_at IS NULL AND clicked_at>=? AND clicked_at<?
+        GROUP BY restaurant_id,window_id`).bind(start,previousStart,previousEnd,previousStart,end).all<{restaurant_id:string;window_id:string|null;current_count:number;previous_count:number}>();
       const counts = new Map(rows.results.map(row => [`${row.restaurant_id}:${row.window_id || "primary"}`, row]));
       const entries = unit === "restaurant"
         ? catalog.restaurants.map(r => ({id:r.id,restaurant_id:r.id,window_id:null as string|null}))

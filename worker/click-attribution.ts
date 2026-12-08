@@ -1,7 +1,7 @@
 import { ATTRIBUTION_WINDOW_SECONDS, BOUNCE_THRESHOLD_SECONDS } from "../shared/click-metrics";
 
 type ClickKey = "id" | "client_id";
-const BOUNCE_DELIVERY_GRACE_MS = 10_000;
+export const BOUNCE_REPORT_WINDOW_SECONDS = BOUNCE_THRESHOLD_SECONDS + 10;
 const RECENT_CLICK_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 const RECEIPT_TTL_MS = (BOUNCE_THRESHOLD_SECONDS + 60) * 1000;
 
@@ -11,7 +11,7 @@ function markBounce(db: D1Database, key: ClickKey, value: string) {
   ) WHERE ${key}=? AND bounced_at_ms IS NULL AND EXISTS (
     SELECT 1 FROM click_bounce_receipts WHERE client_id=click.client_id
       AND reported_at_ms BETWEEN click.clicked_at_ms AND click.clicked_at_ms + ?
-  )`).bind(value, BOUNCE_THRESHOLD_SECONDS * 1000 + BOUNCE_DELIVERY_GRACE_MS);
+  )`).bind(value, BOUNCE_REPORT_WINDOW_SECONDS * 1000);
 }
 
 // A non-bounced click owns an attribution when the next non-bounced click from

@@ -195,9 +195,9 @@ const translations: Record<string, [string, string]> = {
   上移: ["上移", "Move up"],
   下移: ["下移", "Move down"],
   恢复默认顺序: ["恢復預設順序", "Reset order"],
-  "每发出一次点餐跳转就计 1 次，重复跳转和秒退也计入。": [
-    "每發出一次點餐跳轉就計 1 次，重複跳轉和秒退也計入。",
-    "Each ordering redirect counts once, including repeat clicks and quick returns.",
+  "跳转后 {seconds} 秒内返回本站不计入排行，其余跳转在观察期结束后计入。": [
+    "跳轉後 {seconds} 秒內返回本站不計入排行，其餘跳轉在觀察期結束後計入。",
+    "Rankings count ordering redirects after the observation window. Returns within {seconds} seconds are excluded.",
   ],
   "按餐厅汇总主入口和窗口，按窗口分别计数。排名与上一等长时段比较，「今天」按香港时间。": [
     "按餐廳匯總主入口和窗口，按窗口分別計數。排名與上一等長時段比較，「今天」按香港時間。",

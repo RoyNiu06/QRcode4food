@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { ATTRIBUTION_WINDOW_SECONDS, BOUNCE_ENDPOINT, BOUNCE_THRESHOLD_SECONDS, ORDER_VISITOR_COOKIE } from "../shared/click-metrics";
 import worker from "../worker/index";
+import { BOUNCE_REPORT_WINDOW_SECONDS } from "../worker/click-attribution";
 import { hongKongDay } from "../worker/daily-stats";
 import { digest } from "../worker/security";
 
@@ -240,6 +241,43 @@ test("invalid rankings and 5xx responses stay out of cache; today rolls over at 
   await app.call("/api/rankings?unit=window&period=week");
   await app.flush();
   assert.equal(cache.size, 3);
+});
+
+test("rankings exclude bounces and wait for unsettled clicks in both comparison periods", async t => {
+  const app = harness(t);
+  app.seedRestaurant();
+  const start = Date.parse("2026-12-02T08:00:00Z");
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  const seconds = start / 1000;
+  const settled = seconds - BOUNCE_REPORT_WINDOW_SECONDS - 5;
+  const pending = seconds - 5;
+  const seed = app.sqlite.prepare(`INSERT INTO outbound_clicks
+    (id,restaurant_id,window_id,clicked_at,bounced_at) VALUES(?,?,?,?,?)`);
+  seed.run("main", restaurant, null, settled, null);
+  seed.run("window", restaurant, windowId, settled, null);
+  seed.run("bounced", restaurant, windowId, settled, settled + 1);
+  seed.run("pending", restaurant, windowId, pending, null);
+  seed.run("previous", restaurant, windowId, settled - 86400, null);
+  seed.run("previous-pending", restaurant, windowId, pending - 86400, null);
+  seed.run("previous-bounce", restaurant, windowId, settled - 86400, settled + 1 - 86400);
+  async function ranking(query: string) {
+    const response = await app.call("/api/rankings?" + query);
+    assert.equal(response.status, 200);
+    const { items } = await response.json() as {
+      items: { id: string; count: number; previous_count: number }[];
+    };
+    return items;
+  }
+  const [total] = await ranking("period=today&unit=restaurant");
+  assert.deepEqual([total.count, total.previous_count], [2, 1]);
+  const counter = (await ranking("period=24h&unit=window")).find(item => item.id === windowId)!;
+  assert.deepEqual([counter.count, counter.previous_count], [1, 1]);
+
+  now += BOUNCE_REPORT_WINDOW_SECONDS * 1000;
+  const [updated] = await ranking("period=today&unit=restaurant");
+  assert.deepEqual([updated.count, updated.previous_count], [3, 2]);
+  assert.equal(app.sqlite.prepare("SELECT COUNT(*) AS n FROM outbound_clicks").get()?.n, 7);
 });
 
 test("redirect returns before its D1 batch and survives a background write rejection", { timeout: 2000 }, async t => {

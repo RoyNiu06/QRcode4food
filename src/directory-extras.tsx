@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowDownUp, ArrowUp, GripVertical, RotateCcw, TrendingDown, TrendingUp } from "lucide-react";
 import type { Restaurant } from "../shared/types";
+import { BOUNCE_THRESHOLD_SECONDS } from "../shared/click-metrics";
 import { localizedRestaurant, useLocale } from "./locale";
 import { Modal } from "./ui";
 
@@ -71,7 +72,8 @@ export function RankingsDialog({restaurants,onClose}:{restaurants:Restaurant[];o
   }
   return <Modal wide title={t("排行榜")} onClose={onClose}>
     <p className="directory-dialog-hint">
-      {t("每发出一次点餐跳转就计 1 次，重复跳转和秒退也计入。")}
+      {t("跳转后 {seconds} 秒内返回本站不计入排行，其余跳转在观察期结束后计入。")
+        .replace("{seconds}", String(BOUNCE_THRESHOLD_SECONDS))}
       <br />
       {t("按餐厅汇总主入口和窗口，按窗口分别计数。排名与上一等长时段比较，「今天」按香港时间。")}
     </p>

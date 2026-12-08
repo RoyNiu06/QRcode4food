@@ -74,7 +74,8 @@ npx wrangler rollback <version-id>
 - 新版本启动前先应用 `0007_daily_stats_and_upload_staging.sql`，本地可用 `npm run db:local`。如测试库已应用过早期草稿 0007，可用 Wrangler 的 `--persist-to` 指定新目录创建隔离测试库。长期统计从新版本接收请求起累计。历史明细仍按 30 天保留，长期汇总独立保存。
 - 管理员登录后可查询 `GET /api/admin/stats/daily?from=2026-12-01&to=2026-12-14`。日期按香港时间，两端都包含，默认最近 14 天，单次最多 90 天。`days` 返回观察到事件的日期，缺行代表未记录。`restaurants` 按日和餐厅返回总计、主入口及分窗口点击，历史记录保留原 ID。
 - 目录计数包含进入 Worker 的 `GET /api/catalog` 请求及其边缘缓存命中。投稿计数涵盖服务收到的 POST，成功指已送审。错误列记录对应路由的 5xx。
-- 点餐日报分别返回原始 302（`outbound_clicks`）、不足 30 秒切回（`bounced_clicks`）、非秒退点击（`non_bounce_clicks`）及有效点餐估算（`attributed_orders`）。同一浏览器相邻非秒退点击间隔不足 30 分钟时，归给最后一次的香港日期和餐厅或窗口。接近当前时刻的结果可随秒退上报或后续点击更新。排行榜继续统计原始跳转。
+- 点餐日报分别返回原始 302（`outbound_clicks`）、不足 30 秒切回（`bounced_clicks`）、非秒退点击（`non_bounce_clicks`）及有效点餐估算（`attributed_orders`）。同一浏览器相邻非秒退点击间隔不足 30 分钟时，归给最后一次的香港日期和餐厅或窗口。接近当前时刻的结果可随秒退上报或后续点击更新。
+- 排行榜按非秒退跳转计数。每次跳转在 30 秒观察期和上报缓冲结束后纳入排行，排行榜缓存最多 60 秒。
 - 去重优先使用短期匿名浏览器 Cookie 的 HMAC，Cookie 不可用时用请求来源和 User-Agent 的 HMAC 估算。原始值不落库。新标签页独立打开或浏览器未报告返回时，无法可靠判断是否秒退。阈值集中在 `shared/click-metrics.ts`。
 - 统计在后台尽力写入。D1 故障期间可能缺计，后台写入失败会产生日志。GitHub Actions 独立探活每 30 分钟请求一次 `/api/health`，校验 Worker 响应和 D1 设置记录。
 
